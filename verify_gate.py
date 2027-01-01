@@ -45,8 +45,14 @@ class SourceError(Exception):
     """Source unreadable / no usable text -> FAIL for that claim."""
 
 
+SUPER = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾", "0123456789+-=()")
+SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎", "0123456789+-=()")
+
 def norm(s):
-    s = unicodedata.normalize("NFKC", s or "")
+    s = s or ""
+    s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾]+", lambda m: "^(" + m.group().translate(SUPER) + ")", s)
+    s = re.sub(r"[₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎]+", lambda m: "_(" + m.group().translate(SUB) + ")", s)
+    s = unicodedata.normalize("NFKC", s)
     s = s.replace("\r\n", "\n")
     s = re.sub(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", s)
     s = re.sub(r"[^\S\n]+", " ", s)      # spaces/tabs -> one space
@@ -70,12 +76,18 @@ class _TextExtractor(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "s", "del", "strike", "template", "noscript"):
             self._skip += 1
+        elif tag == "sup":
+            self.parts.append("^(")
+        elif tag == "sub":
+            self.parts.append("_(")
         elif tag not in self.INLINE:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
         if tag in ("script", "style", "s", "del", "strike", "template", "noscript") and self._skip:
             self._skip -= 1
+        elif tag in ("sup", "sub"):
+            self.parts.append(")")
         elif tag not in self.INLINE:
             self.parts.append("\n")
 
@@ -133,7 +145,7 @@ def bytes_to_text(data, label, content_type="", declared_charset=None):
     head = text.lower()
     if "html" in content_type or label.lower().endswith(
             (".html", ".htm", ".xhtml", ".shtml", ".php", ".asp", ".aspx", ".jsp")) \
-            or re.search(r"<[a-z][a-z0-9:-]*(\s[^<>]*)?/?>|<!--", head):
+            or re.search(r"</(html|head|body|div|p|table|span|a|b|i|em|strong|ul|ol|li|h[1-6]|section|article|details|script|style|template|noscript|s|del|sup|sub|td|th|tr)\s*>|<!--|<(script|style)[\s>/]", head):
         text = html_to_text(text)
     if not norm(text):
         raise SourceError("来源无可用文本: 抽取结果为空")
