@@ -9,8 +9,12 @@ verify-gate check claims.json
 ```
 
 规则：
-- 摘录与来源同法归一化：Unicode NFKC + 空白折叠为单个空格（不删除空白，
-  禁止跨行拼接造句；摘录跨源文件换行处须带空格）。
+- 摘录与来源同法归一化：Unicode NFKC + 空格/制表折叠为单个空格、换行折叠为
+  单个换行。换行语义保留、不折叠成空格：摘录含换行、或只能靠跨越源文件
+  换行才匹配的，一律 FAIL（禁止跨行/跨单元格拼接造句；HTML 表格 td/th、
+  table、dt/dd、h5/h6 等分隔标签都产生换行分隔）。
+- claim/source/excerpt 打印时转义（repr），其中的换行不会伪造输出行。
+- 任何未预期异常由最外层兜底：退出码 3、不打印 traceback。
 - 摘录归一化后至少 12 字符；空清单、空 claim 一律 FAIL。
 - 支持 PDF（按 %PDF 魔数识别，pdftotext 抽取）、HTML（去标签/解实体，
   script/style 不计）、文本（utf-8/GB18030 charset 处理）、http(s) URL

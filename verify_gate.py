@@ -12,10 +12,12 @@ short excerpt, excerpt not found, source has no usable text);
 missing claims file, pdftotext not installed).
 
 Normalization (applied to BOTH excerpt and source): Unicode NFKC, then
-every run of whitespace collapses to a single space. Whitespace is never
-deleted, so an excerpt cannot splice across line/paragraph breaks in the
-source unless it carries the same separator. Excerpts must be at least
-12 characters after normalization.
+runs of spaces/tabs collapse to a single space and runs of newlines
+collapse to a single newline. Newline semantics are preserved: a newline
+is never folded into a space, so an excerpt cannot splice across a line
+break in the source -- an excerpt containing a newline, or matching only
+by crossing a source newline, FAILs. Excerpts must be at least 12
+characters after normalization.
 """
 import html
 import json
@@ -45,7 +47,15 @@ class SourceError(Exception):
 
 def norm(s):
     s = unicodedata.normalize("NFKC", s or "")
-    return re.sub(r"\s+", " ", s).strip()
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    s = re.sub(r"[^\S\n]+", " ", s)      # spaces/tabs -> one space
+    s = re.sub(r" *\n[ \n]*", "\n", s)  # newline runs -> one newline
+    return s.strip()
+
+
+def esc(s):
+    """Escape a value for one-line printing (newlines/control chars)."""
+    return repr(str(s))
 
 
 class _TextExtractor(HTMLParser):
@@ -56,7 +66,8 @@ class _TextExtractor(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style"):
             self._skip += 1
-        elif tag in ("p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4"):
+        elif tag in ("p", "div", "br", "li", "tr", "td", "th", "table",
+                         "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6"):
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
@@ -167,14 +178,14 @@ def load_claims(claims_path):
 
 
 def report(ok, i, claim, src, exc, detail, final_url=None):
-    line = (f"{'PASS' if ok else 'FAIL'} #{i}: {claim} | source={src} "
-            f"| excerpt={exc!r}")
+    line = (f"{'PASS' if ok else 'FAIL'} #{i}: claim={esc(claim)} "
+            f"| source={esc(src)} | excerpt={esc(exc)}")
     if final_url and final_url != src:
-        line += f" | final_url={final_url}"
+        line += f" | final_url={esc(final_url)}"
     print(f"{line} | {detail}")
 
 
-def main(argv):
+def _main(argv):
     if len(argv) != 3 or argv[1] != "check":
         print(__doc__)
         return 2
@@ -200,6 +211,8 @@ def main(argv):
             reason = "source 为空"
         elif not n_exc:
             reason = "无摘录"
+        elif "\n" in n_exc:
+            reason = "摘录跨换行: 摘录含换行，不允许跨行匹配"
         elif len(n_exc) < MIN_EXCERPT_LEN:
             reason = f"摘录过短: 归一化后 {len(n_exc)} 字符 < {MIN_EXCERPT_LEN}"
         if reason:
@@ -225,9 +238,22 @@ def main(argv):
         else:
             ctx = text[max(0, pos - 40):pos + len(n_exc) + 40]
             report(True, i, claim, src, exc,
-                   f"context=...{ctx}...", final_url)
+                   f"context={esc('...' + ctx + '...')}", final_url)
     print(f"结果: {len(claims) - failed}/{len(claims)} 通过")
     return 1 if failed else 0
+
+
+
+
+def main(argv):
+    """Outermost guard: any unexpected error -> exit 3, never a traceback."""
+    try:
+        return _main(argv)
+    except BrokenPipeError:
+        return 3
+    except Exception as e:  # bad input / environment, not a verdict
+        print(f"ERROR 输入/环境错误: {type(e).__name__}: {e}")
+        return 3
 
 
 if __name__ == "__main__":

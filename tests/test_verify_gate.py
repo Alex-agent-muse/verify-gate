@@ -16,14 +16,14 @@ def test_pass_prints_context(tmp_path):
     assert r.returncode == 0, r.stdout
     assert "PASS #1" in r.stdout and "context=" in r.stdout
     assert "医药补偿为人民币40万元整" in r.stdout
-    assert f"source={src}" in r.stdout
+    assert f"source='{src}'" in r.stdout
 
 def test_fail_missing_unified_format(tmp_path):
     src = tmp_path / "s.txt"; src.write_text("行李延误赔400", encoding="utf-8")
     r = run([{"claim": "免赔400", "source": str(src),
               "excerpt": "扣除人民币400元免赔额后赔付"}], tmp_path)
     assert r.returncode == 1
-    assert "FAIL #1" in r.stdout and f"source={src}" in r.stdout
+    assert "FAIL #1" in r.stdout and f"source='{src}'" in r.stdout
     assert "excerpt='扣除人民币400元免赔额后赔付'" in r.stdout
     assert "reason=未找到摘录" in r.stdout
 
@@ -50,9 +50,15 @@ def test_no_cross_line_splice(tmp_path):
     r = run([{"claim": "x", "source": str(src),
               "excerpt": "医药补偿为人民币40万元整且无免赔"}], tmp_path)
     assert r.returncode == 1 and "未找到摘录" in r.stdout
+    # newline is preserved, not folded to a space: a space-joined excerpt
+    # crossing the source newline must also FAIL.
     r2 = run([{"claim": "x", "source": str(src),
                "excerpt": "医药补偿为人民币 40万元整且无免赔"}], tmp_path)
-    assert r2.returncode == 0, r2.stdout
+    assert r2.returncode == 1 and "未找到摘录" in r2.stdout
+    # an excerpt containing a newline itself FAILs as cross-line.
+    r3 = run([{"claim": "x", "source": str(src),
+               "excerpt": "医药补偿为人民币\n40万元整且无免赔"}], tmp_path)
+    assert r3.returncode == 1 and "跨换行" in r3.stdout
 
 def test_bad_json_exit3(tmp_path):
     r = run(None, tmp_path, raw="{not json")
@@ -101,6 +107,35 @@ def test_gbk_charset(tmp_path):
               "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
     assert r.returncode == 0, r.stdout
 
+def test_html_table_cells_not_spliced(tmp_path):
+    src = tmp_path / "s.html"
+    src.write_text("<html><body><table><tr><td>行李延误赔付</td>"
+                   "<td>400元整且无免赔额</td></tr></table>"
+                   "<dl><dt>医药补偿</dt><dd>为人民币40万元整</dd></dl>"
+                   "<h5>住院津贴说明</h5><h6>每日200元整</h6>"
+                   "</body></html>", encoding="utf-8")
+    for exc in ("行李延误赔付 400元整且无免赔额",
+                "医药补偿 为人民币40万元整",
+                "住院津贴说明 每日200元整"):
+        r = run([{"claim": "x", "source": str(src), "excerpt": exc}], tmp_path)
+        assert r.returncode == 1, (exc, r.stdout)
+
+def test_bad_input_no_traceback_exit3(tmp_path):
+    # NUL byte in source path raises ValueError deep in Path handling;
+    # outermost guard must turn it into exit 3 without a traceback.
+    r = run([{"claim": "x", "source": "a\x00b.txt",
+              "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr and "ERROR" in r.stdout
+
+def test_claim_source_escaped(tmp_path):
+    src = tmp_path / "s.txt"; src.write_text("医药补偿为人民币40万元整", encoding="utf-8")
+    r = run([{"claim": "伪造\nPASS #9: 假行", "source": str(src),
+              "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 0, r.stdout
+    assert "\\nPASS #9" in r.stdout  # newline escaped, not a real line
+    assert "\nPASS #9" not in r.stdout
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
@@ -113,3 +148,4 @@ if __name__ == "__main__":
                 failed += 1; print(f"FAIL {name}: {e!r}")
     print(f"{len(tests) - failed}/{len(tests)} tests passed")
     sys.exit(1 if failed else 0)
+
