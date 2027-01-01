@@ -30,4 +30,4 @@ verify-gate check claims.json
 闸门本身无法强制被调用，配套两个脚本让「用没用」可查：
 
 - `run_and_archive.sh claims.json [label]`：跑闸门并把 claims 清单与输出按时间存档（默认 `~/workspace/verify-gate-log/`，可用 `VERIFY_GATE_LOG` 改目录）。汇报带来源数字前先跑它，没存档记录不汇报。
-- `audit.sh`：列出全部存档记录及结果，事后审计哪次汇报缺记录、哪次 FAIL 仍被汇报。
+- `audit.sh`：列出全部存档记录及结果，列出存档并标出非0退出记录，供人工比对汇报（缺记录需有汇报清单才能比对）。存档是留痕，不是防篡改。
