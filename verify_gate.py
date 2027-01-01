@@ -1,49 +1,234 @@
 #!/usr/bin/env python3
 """Verification gate: a claim may be reported only if its evidence excerpt
-is found verbatim (whitespace-insensitive) in its source file/URL text.
+is found in its source, under identical normalization on both sides.
 
 Usage:
-  verify_gate.py check claims.json   # exit 0 all pass, 1 any fail
+  verify_gate.py check claims.json
 claims.json: [{"claim": "...", "source": "path-or-url", "excerpt": "原文摘录"}]
-Source may be .pdf (pdftotext), .txt/.md/.json/.html, or http(s) URL.
+
+Exit codes: 0 = all pass; 1 = verification FAIL (incl. empty list/claim,
+short excerpt, excerpt not found, source has no usable text);
+2 = usage error; 3 = input/environment error (bad JSON, bad structure,
+missing claims file, pdftotext not installed).
+
+Normalization (applied to BOTH excerpt and source): Unicode NFKC, then
+every run of whitespace collapses to a single space. Whitespace is never
+deleted, so an excerpt cannot splice across line/paragraph breaks in the
+source unless it carries the same separator. Excerpts must be at least
+12 characters after normalization.
 """
-import json, re, subprocess, sys, urllib.request
+import html
+import json
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+import urllib.request
+from html.parser import HTMLParser
+from pathlib import Path
 
-def norm(s): return re.sub(r"\s+", "", s or "")
+MIN_EXCERPT_LEN = 12
 
-def load_source(src):
+
+class InputError(Exception):
+    """Bad claims file / structure -> exit 3."""
+
+
+class EnvError(Exception):
+    """Missing tool etc. -> exit 3."""
+
+
+class SourceError(Exception):
+    """Source unreadable / no usable text -> FAIL for that claim."""
+
+
+def norm(s):
+    s = unicodedata.normalize("NFKC", s or "")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+class _TextExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self._skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._skip += 1
+        elif tag in ("p", "div", "br", "li", "tr", "h1", "h2", "h3", "h4"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if not self._skip:
+            self.parts.append(data)
+
+
+def html_to_text(markup):
+    p = _TextExtractor()
+    p.feed(markup)
+    return html.unescape("".join(p.parts))
+
+
+def decode_bytes(data, declared_charset=None):
+    """Decode using declared charset, else <meta charset>, else utf-8/gb18030."""
+    candidates = []
+    if declared_charset:
+        candidates.append(declared_charset)
+    m = re.search(rb'charset=["\']?([\w-]+)', data[:4096], re.I)
+    if m:
+        candidates.append(m.group(1).decode("ascii", "ignore"))
+    candidates += ["utf-8-sig", "gb18030"]
+    for enc in candidates:
+        try:
+            return data.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("utf-8", "replace")
+
+
+def pdf_to_text(data, label):
+    exe = shutil.which("pdftotext")
+    if not exe:
+        raise EnvError("pdftotext 未安装，无法抽取 PDF 文本")
+    p = subprocess.run([exe, "-", "-"], input=data, capture_output=True)
+    if p.returncode != 0:
+        err = p.stderr.decode("utf-8", "ignore").strip().splitlines()
+        raise SourceError(
+            f"来源无可用文本: pdftotext 退出码 {p.returncode}"
+            + (f" ({err[-1][:120]})" if err else ""))
+    text = p.stdout.decode("utf-8", "ignore")
+    if not norm(text):
+        raise SourceError("来源无可用文本: PDF 抽取结果为空")
+    return text
+
+
+def bytes_to_text(data, label, content_type="", declared_charset=None):
+    if data[:4] == b"%PDF":  # magic bytes, extension-independent
+        return pdf_to_text(data, label)
+    if label.lower().endswith(".pdf"):
+        raise SourceError("来源无可用文本: 扩展名为 .pdf 但文件头不是 %PDF")
+    text = decode_bytes(data, declared_charset)
+    head = text.lstrip()[:512].lower()
+    if "html" in content_type or label.lower().endswith((".html", ".htm")) \
+            or head.startswith(("<!doctype html", "<html")):
+        text = html_to_text(text)
+    if not norm(text):
+        raise SourceError("来源无可用文本: 抽取结果为空")
+    return text
+
+
+def load_source(src, base_dir):
+    """Return (normalized_text, final_url_or_None)."""
     if src.startswith(("http://", "https://")):
         req = urllib.request.Request(src, headers={"User-Agent": "verify-gate/1.0"})
-        data = urllib.request.urlopen(req, timeout=30).read()
-        if src.lower().endswith(".pdf") or data[:4] == b"%PDF":
-            p = subprocess.run(["pdftotext", "-", "-"], input=data,
-                               capture_output=True)
-            return p.stdout.decode("utf-8", "ignore")
-        return data.decode("utf-8", "ignore")
-    if src.lower().endswith(".pdf"):
-        p = subprocess.run(["pdftotext", src, "-"], capture_output=True)
-        return p.stdout.decode("utf-8", "ignore")
-    with open(src, encoding="utf-8", errors="ignore") as f:
-        return f.read()
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data, final_url = resp.read(), resp.geturl()
+                ctype = resp.headers.get_content_type() or ""
+                charset = resp.headers.get_content_charset()
+        except Exception as e:
+            raise SourceError(f"来源读取失败: {e}")
+        return norm(bytes_to_text(data, final_url, ctype, charset)), final_url
+    path = Path(src)
+    if not path.is_absolute():
+        path = base_dir / path  # relative to claims.json, not CWD
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        raise SourceError(f"来源读取失败: {e}")
+    return norm(bytes_to_text(data, str(path))), None
 
-def main():
-    if len(sys.argv) != 3 or sys.argv[1] != "check":
-        print(__doc__); return 2
-    claims = json.load(open(sys.argv[2], encoding="utf-8"))
+
+def load_claims(claims_path):
+    try:
+        raw = Path(claims_path).read_text(encoding="utf-8")
+    except OSError as e:
+        raise InputError(f"claims 文件读不了: {e}")
+    try:
+        claims = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise InputError(f"claims JSON 解析失败: {e}")
+    if not isinstance(claims, list):
+        raise InputError("claims 顶层必须是数组")
+    for i, c in enumerate(claims, 1):
+        if not isinstance(c, dict):
+            raise InputError(f"#{i} 必须是对象")
+        for key in ("claim", "source", "excerpt"):
+            if key not in c:
+                raise InputError(f"#{i} 缺少字段 {key}")
+            if not isinstance(c[key], str):
+                raise InputError(f"#{i} 字段 {key} 必须是字符串")
+    return claims
+
+
+def report(ok, i, claim, src, exc, detail, final_url=None):
+    line = (f"{'PASS' if ok else 'FAIL'} #{i}: {claim} | source={src} "
+            f"| excerpt={exc!r}")
+    if final_url and final_url != src:
+        line += f" | final_url={final_url}"
+    print(f"{line} | {detail}")
+
+
+def main(argv):
+    if len(argv) != 3 or argv[1] != "check":
+        print(__doc__)
+        return 2
+    claims_path = Path(argv[2])
+    try:
+        claims = load_claims(claims_path)
+    except InputError as e:
+        print(f"ERROR 输入错误: {e}")
+        return 3
+    if not claims:
+        print("FAIL 空清单: 没有任何 claim 可核实")
+        print("结果: 0/0 通过")
+        return 1
+    base_dir = claims_path.resolve().parent
     cache, failed = {}, 0
     for i, c in enumerate(claims, 1):
-        claim, src, exc = c.get("claim", ""), c.get("source", ""), c.get("excerpt", "")
-        if not exc.strip():
-            print(f"FAIL #{i} 无摘录: {claim}"); failed += 1; continue
+        claim, src, exc = c["claim"], c["source"], c["excerpt"]
+        n_exc = norm(exc)
+        reason = None
+        if not claim.strip():
+            reason = "claim 为空"
+        elif not src.strip():
+            reason = "source 为空"
+        elif not n_exc:
+            reason = "无摘录"
+        elif len(n_exc) < MIN_EXCERPT_LEN:
+            reason = f"摘录过短: 归一化后 {len(n_exc)} 字符 < {MIN_EXCERPT_LEN}"
+        if reason:
+            report(False, i, claim, src, exc, f"reason={reason}")
+            failed += 1
+            continue
         try:
-            if src not in cache: cache[src] = norm(load_source(src))
-            ok = norm(exc) in cache[src]
-        except Exception as e:
-            print(f"FAIL #{i} 来源读不了({e}): {claim}"); failed += 1; continue
-        print(f"{'PASS' if ok else 'FAIL 未找到摘录'} #{i}: {claim}")
-        failed += 0 if ok else 1
-    print(f"结果: {len(claims)-failed}/{len(claims)} 通过")
+            if src not in cache:
+                cache[src] = load_source(src, base_dir)
+            text, final_url = cache[src]
+        except EnvError as e:
+            print(f"ERROR 环境错误: {e}")
+            return 3
+        except SourceError as e:
+            report(False, i, claim, src, exc, f"reason={e}")
+            failed += 1
+            continue
+        pos = text.find(n_exc)
+        if pos < 0:
+            report(False, i, claim, src, exc,
+                   "reason=未找到摘录", final_url)
+            failed += 1
+        else:
+            ctx = text[max(0, pos - 40):pos + len(n_exc) + 40]
+            report(True, i, claim, src, exc,
+                   f"context=...{ctx}...", final_url)
+    print(f"结果: {len(claims) - failed}/{len(claims)} 通过")
     return 1 if failed else 0
 
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv))

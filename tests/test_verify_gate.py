@@ -1,17 +1,115 @@
-import json, subprocess, sys, pathlib
+import json, pathlib, subprocess, sys, tempfile
 root = pathlib.Path(__file__).parent.parent
-def run(claims, tmp_path):
-    f = tmp_path / "claims.json"; f.write_text(json.dumps(claims))
-    return subprocess.run([sys.executable, str(root/"verify_gate.py"), "check", str(f)],
-                          capture_output=True, text=True)
-def test_pass(tmp_path):
-    src = tmp_path/"s.txt"; src.write_text("医疗 补偿 40万元")
-    r = run([{"claim":"x","source":str(src),"excerpt":"医疗补偿40万元"}], tmp_path)
-    assert r.returncode == 0
-def test_fail_missing(tmp_path):
-    src = tmp_path/"s.txt"; src.write_text("行李延误赔400")
-    r = run([{"claim":"免赔400","source":str(src),"excerpt":"扣除400元免赔额"}], tmp_path)
+
+def run(claims, tmp_path, raw=None):
+    f = tmp_path / "claims.json"
+    f.write_text(raw if raw is not None else json.dumps(claims, ensure_ascii=False),
+                 encoding="utf-8")
+    return subprocess.run([sys.executable, str(root / "verify_gate.py"),
+                           "check", str(f)], capture_output=True, text=True)
+
+def test_pass_prints_context(tmp_path):
+    src = tmp_path / "s.txt"
+    src.write_text("前文 医药补偿为人民币40万元整 后文", encoding="utf-8")
+    r = run([{"claim": "医疗40万", "source": str(src),
+              "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 0, r.stdout
+    assert "PASS #1" in r.stdout and "context=" in r.stdout
+    assert "医药补偿为人民币40万元整" in r.stdout
+    assert f"source={src}" in r.stdout
+
+def test_fail_missing_unified_format(tmp_path):
+    src = tmp_path / "s.txt"; src.write_text("行李延误赔400", encoding="utf-8")
+    r = run([{"claim": "免赔400", "source": str(src),
+              "excerpt": "扣除人民币400元免赔额后赔付"}], tmp_path)
     assert r.returncode == 1
-def test_fail_no_excerpt(tmp_path):
-    r = run([{"claim":"x","source":"s.txt","excerpt":""}], tmp_path)
-    assert r.returncode == 1
+    assert "FAIL #1" in r.stdout and f"source={src}" in r.stdout
+    assert "excerpt='扣除人民币400元免赔额后赔付'" in r.stdout
+    assert "reason=未找到摘录" in r.stdout
+
+def test_empty_list_fails(tmp_path):
+    r = run([], tmp_path)
+    assert r.returncode == 1 and "空清单" in r.stdout
+
+def test_empty_claim_fails(tmp_path):
+    src = tmp_path / "s.txt"; src.write_text("医药补偿为人民币40万元整", encoding="utf-8")
+    r = run([{"claim": "  ", "source": str(src),
+              "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 1 and "claim 为空" in r.stdout
+
+def test_short_excerpt_fails(tmp_path):
+    src = tmp_path / "s.txt"; src.write_text("医药补偿40万元", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src), "excerpt": "医药补偿40万元"}], tmp_path)
+    assert r.returncode == 1 and "摘录过短" in r.stdout
+
+def test_no_cross_line_splice(tmp_path):
+    # whitespace collapses to a separator, never deleted: an excerpt that
+    # joins two lines without the separator must not match.
+    src = tmp_path / "s.txt"
+    src.write_text("医药补偿为人民币\n40万元整且无免赔", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src),
+              "excerpt": "医药补偿为人民币40万元整且无免赔"}], tmp_path)
+    assert r.returncode == 1 and "未找到摘录" in r.stdout
+    r2 = run([{"claim": "x", "source": str(src),
+               "excerpt": "医药补偿为人民币 40万元整且无免赔"}], tmp_path)
+    assert r2.returncode == 0, r2.stdout
+
+def test_bad_json_exit3(tmp_path):
+    r = run(None, tmp_path, raw="{not json")
+    assert r.returncode == 3 and "输入错误" in r.stdout
+
+def test_bad_structure_exit3(tmp_path):
+    r = run([{"claim": "x", "source": "s.txt"}], tmp_path)
+    assert r.returncode == 3 and "缺少字段 excerpt" in r.stdout
+    r = run({"claim": "x"}, tmp_path)
+    assert r.returncode == 3 and "顶层必须是数组" in r.stdout
+
+def test_pdf_failure_reported(tmp_path):
+    fake = tmp_path / "fake.pdf"; fake.write_bytes(b"%PDF-1.4 garbage not a pdf")
+    r = run([{"claim": "x", "source": str(fake),
+              "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 1 and "来源无可用文本" in r.stdout
+    notpdf = tmp_path / "not.pdf"; notpdf.write_text("普通文本冒充", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(notpdf),
+              "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 1 and "文件头不是 %PDF" in r.stdout
+
+def test_html_stripped_and_entities(tmp_path):
+    src = tmp_path / "s.html"
+    src.write_text("<html><head><style>.x{}</style></head><body>"
+                   "<p>医药补偿为人民币40万元&amp;住院津贴</p>"
+                   "<script>var a='医药补偿为人民币99万元整';</script>"
+                   "</body></html>", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src),
+              "excerpt": "医药补偿为人民币40万元&住院津贴"}], tmp_path)
+    assert r.returncode == 0, r.stdout
+    r = run([{"claim": "x", "source": str(src),
+              "excerpt": "医药补偿为人民币99万元整"}], tmp_path)
+    assert r.returncode == 1  # script content must not count
+
+def test_nfkc_and_relative_path(tmp_path):
+    # full-width digits in source, half-width in excerpt; source path
+    # relative to claims.json directory.
+    (tmp_path / "s.txt").write_text("医药补偿为人民币４０万元整", encoding="utf-8")
+    r = run([{"claim": "x", "source": "s.txt",
+              "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 0, r.stdout
+
+def test_gbk_charset(tmp_path):
+    (tmp_path / "s.txt").write_bytes("医药补偿为人民币40万元整".encode("gbk"))
+    r = run([{"claim": "x", "source": "s.txt",
+              "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 0, r.stdout
+
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in sorted(globals().items())
+             if n.startswith("test_") and callable(f)]
+    failed = 0
+    for name, fn in tests:
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                fn(pathlib.Path(d)); print(f"ok {name}")
+            except Exception as e:
+                failed += 1; print(f"FAIL {name}: {e!r}")
+    print(f"{len(tests) - failed}/{len(tests)} tests passed")
+    sys.exit(1 if failed else 0)
