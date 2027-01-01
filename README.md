@@ -24,3 +24,10 @@ verify-gate check claims.json
   （坏 JSON、结构错误、claims 文件缺失、pdftotext 未安装）。
 
 测试（无 pytest 也可直接跑）：`python3 tests/test_verify_gate.py`
+
+## 配套使用：存档 + 审计
+
+闸门本身无法强制被调用，配套两个脚本让「用没用」可查：
+
+- `run_and_archive.sh claims.json [label]`：跑闸门并把 claims 清单与输出按时间存档（默认 `~/workspace/verify-gate-log/`，可用 `VERIFY_GATE_LOG` 改目录）。汇报带来源数字前先跑它，没存档记录不汇报。
+- `audit.sh`：列出全部存档记录及结果，事后审计哪次汇报缺记录、哪次 FAIL 仍被汇报。
