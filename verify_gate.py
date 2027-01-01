@@ -52,6 +52,7 @@ def norm(s):
     s = s or ""
     s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾]+", lambda m: "^(" + m.group().translate(SUPER) + ")", s)
     s = re.sub(r"[₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎]+", lambda m: "_(" + m.group().translate(SUB) + ")", s)
+    s = re.sub(r"[①-⓿㊀-㊉]", lambda m: "^(" + m.group() + ")", s)
     s = unicodedata.normalize("NFKC", s)
     s = s.replace("\r\n", "\n")
     s = re.sub(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", s)
@@ -145,7 +146,7 @@ def bytes_to_text(data, label, content_type="", declared_charset=None):
     head = text.lower()
     if "html" in content_type or label.lower().endswith(
             (".html", ".htm", ".xhtml", ".shtml", ".php", ".asp", ".aspx", ".jsp")) \
-            or re.search(r"</(html|head|body|div|p|table|span|a|b|i|em|strong|ul|ol|li|h[1-6]|section|article|details|script|style|template|noscript|s|del|sup|sub|td|th|tr)\s*>|<!--|<(script|style)[\s>/]", head):
+            or re.search(r"</[a-z][a-z0-9:-]*\s*>|<!--|<(script|style)[\s>/]|<[a-z][a-z0-9:-]*\s+[a-z_:][-a-z0-9_:.]*\s*=|<[a-z][a-z0-9:-]*\s*/>|<(br|hr|img|input|meta|link|div|span|table|tr|td|th|ul|ol|li|h[1-6]|section|article|main|form|pre|blockquote|textarea|template|noscript|details|html|head|body)[\s>/]", head):
         text = html_to_text(text)
     if not norm(text):
         raise SourceError("来源无可用文本: 抽取结果为空")
