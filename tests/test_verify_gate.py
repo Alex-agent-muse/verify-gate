@@ -120,6 +120,16 @@ def test_html_table_cells_not_spliced(tmp_path):
         r = run([{"claim": "x", "source": str(src), "excerpt": exc}], tmp_path)
         assert r.returncode == 1, (exc, r.stdout)
 
+def test_html_block_end_not_spliced(tmp_path):
+    src = tmp_path / "s.html"
+    src.write_text("<div>行李延误保障400</div>医疗免赔额说明"
+                   "<section>意外伤害保障</section><article>医药补偿说明</article>",
+                   encoding="utf-8")
+    for exc in ("行李延误保障400医疗免赔额",
+                "意外伤害保障医药补偿说明"):
+        r = run([{"claim": "x", "source": str(src), "excerpt": exc}], tmp_path)
+        assert r.returncode == 1, (exc, r.stdout)
+
 def test_bad_input_no_traceback_exit3(tmp_path):
     # NUL byte in source path raises ValueError deep in Path handling;
     # outermost guard must turn it into exit 3 without a traceback.

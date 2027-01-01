@@ -63,16 +63,20 @@ class _TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts, self._skip = [], 0
 
+    INLINE = {"span", "a", "b", "i", "em", "strong", "sub", "sup", "small",
+              "mark", "u", "s", "code", "abbr", "cite", "q", "time", "label"}
+
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style"):
             self._skip += 1
-        elif tag in ("p", "div", "br", "li", "tr", "td", "th", "table",
-                         "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6"):
+        elif tag not in self.INLINE:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
         if tag in ("script", "style") and self._skip:
             self._skip -= 1
+        elif tag not in self.INLINE:
+            self.parts.append("\n")
 
     def handle_data(self, data):
         if not self._skip:
