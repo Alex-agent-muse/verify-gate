@@ -156,6 +156,11 @@ def test_overall_review_regressions(tmp_path):
     src2 = tmp_path / "u.txt"; src2.write_text("行李延误\u2028医疗免赔额说明", encoding="utf-8")
     r = run([{"claim": "x", "source": str(src2), "excerpt": "行李延误 医疗免赔额"}], tmp_path)
     assert r.returncode == 1, r.stdout
+    # HTML fragment without html/head/body
+    src3 = tmp_path / "f.txt"
+    src3.write_text("<div>正文</div><script>医药补偿为人民币40万元整</script>", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src3), "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 1, r.stdout
     # source = claims file itself
     r = run([{"claim": "x", "source": "claims.json", "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
     assert r.returncode == 1, r.stdout

@@ -130,10 +130,10 @@ def bytes_to_text(data, label, content_type="", declared_charset=None):
     if label.lower().endswith(".pdf"):
         raise SourceError("来源无可用文本: 扩展名为 .pdf 但文件头不是 %PDF")
     text = decode_bytes(data, declared_charset)
-    head = text[:8192].lower()
+    head = text.lower()
     if "html" in content_type or label.lower().endswith(
             (".html", ".htm", ".xhtml", ".shtml", ".php", ".asp", ".aspx", ".jsp")) \
-            or re.search(r"<(!doctype html|html|head|body)[\s>]", head):
+            or re.search(r"<(!doctype html|html|head|body|script|style|div|p|table|span|details)[\s>/]|<!--", head):
         text = html_to_text(text)
     if not norm(text):
         raise SourceError("来源无可用文本: 抽取结果为空")
