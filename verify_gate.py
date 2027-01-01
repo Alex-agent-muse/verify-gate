@@ -64,7 +64,7 @@ class _TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts, self._skip = [], 0
 
-    INLINE = {"span", "a", "b", "i", "em", "strong", "sub", "sup", "small",
+    INLINE = {"span", "a", "b", "i", "em", "strong", "small",
               "mark", "u", "code", "font", "ins", "wbr", "kbd", "var", "bdi", "ruby", "rt", "rp", "big", "tt", "samp", "dfn", "bdo", "nobr", "data", "abbr", "cite", "q", "time", "label"}
 
     def handle_starttag(self, tag, attrs):
@@ -133,7 +133,7 @@ def bytes_to_text(data, label, content_type="", declared_charset=None):
     head = text.lower()
     if "html" in content_type or label.lower().endswith(
             (".html", ".htm", ".xhtml", ".shtml", ".php", ".asp", ".aspx", ".jsp")) \
-            or re.search(r"</[a-z][a-z0-9:-]*\s*>|<!--|<(script|style)[\s>/]", head):
+            or re.search(r"<[a-z][a-z0-9:-]*(\s[^<>]*)?/?>|<!--", head):
         text = html_to_text(text)
     if not norm(text):
         raise SourceError("来源无可用文本: 抽取结果为空")
@@ -250,7 +250,7 @@ def _main(argv):
             line_end = text.find("\n", pos)
             line = text[line_start:line_end if line_end >= 0 else len(text)]
             report(True, i, claim, src, exc,
-                   f"hits={text.count(n_exc)} line={esc(line[:300])}", final_url)
+                   f"hits={text.count(n_exc)} line={esc(line[max(0,pos-line_start-150):pos-line_start+len(n_exc)+150])}", final_url)
     print(f"结果: {len(claims) - failed}/{len(claims)} 通过")
     return 1 if failed else 0
 
