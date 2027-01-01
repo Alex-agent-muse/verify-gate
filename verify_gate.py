@@ -47,7 +47,8 @@ class SourceError(Exception):
 
 def norm(s):
     s = unicodedata.normalize("NFKC", s or "")
-    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    s = s.replace("\r\n", "\n")
+    s = re.sub(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", s)
     s = re.sub(r"[^\S\n]+", " ", s)      # spaces/tabs -> one space
     s = re.sub(r" *\n[ \n]*", "\n", s)  # newline runs -> one newline
     return s.strip()
@@ -64,16 +65,16 @@ class _TextExtractor(HTMLParser):
         self.parts, self._skip = [], 0
 
     INLINE = {"span", "a", "b", "i", "em", "strong", "sub", "sup", "small",
-              "mark", "u", "s", "code", "abbr", "cite", "q", "time", "label"}
+              "mark", "u", "code", "font", "ins", "wbr", "kbd", "var", "bdi", "ruby", "rt", "rp", "big", "tt", "samp", "dfn", "bdo", "nobr", "data", "abbr", "cite", "q", "time", "label"}
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style"):
+        if tag in ("script", "style", "s", "del", "strike", "template", "noscript"):
             self._skip += 1
         elif tag not in self.INLINE:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style") and self._skip:
+        if tag in ("script", "style", "s", "del", "strike", "template", "noscript") and self._skip:
             self._skip -= 1
         elif tag not in self.INLINE:
             self.parts.append("\n")
@@ -86,7 +87,8 @@ class _TextExtractor(HTMLParser):
 def html_to_text(markup):
     p = _TextExtractor()
     p.feed(markup)
-    return html.unescape("".join(p.parts))
+    p.close()
+    return "".join(p.parts)
 
 
 def decode_bytes(data, declared_charset=None):
@@ -128,9 +130,10 @@ def bytes_to_text(data, label, content_type="", declared_charset=None):
     if label.lower().endswith(".pdf"):
         raise SourceError("来源无可用文本: 扩展名为 .pdf 但文件头不是 %PDF")
     text = decode_bytes(data, declared_charset)
-    head = text.lstrip()[:512].lower()
-    if "html" in content_type or label.lower().endswith((".html", ".htm")) \
-            or head.startswith(("<!doctype html", "<html")):
+    head = text.lower()
+    if "html" in content_type or label.lower().endswith(
+            (".html", ".htm", ".xhtml", ".shtml", ".php", ".asp", ".aspx", ".jsp")) \
+            or re.search(r"</[a-z][a-z0-9:-]*\s*>|<!--|<(script|style)[\s>/]", head):
         text = html_to_text(text)
     if not norm(text):
         raise SourceError("来源无可用文本: 抽取结果为空")
@@ -217,6 +220,9 @@ def _main(argv):
             reason = "无摘录"
         elif "\n" in n_exc:
             reason = "摘录跨换行: 摘录含换行，不允许跨行匹配"
+        elif not src.startswith(("http://", "https://")) and \
+                (base_dir / src).resolve() == claims_path.resolve():
+            reason = "source 指向 claims 文件自身，不算证据"
         elif len(n_exc) < MIN_EXCERPT_LEN:
             reason = f"摘录过短: 归一化后 {len(n_exc)} 字符 < {MIN_EXCERPT_LEN}"
         if reason:
@@ -240,9 +246,11 @@ def _main(argv):
                    "reason=未找到摘录", final_url)
             failed += 1
         else:
-            ctx = text[max(0, pos - 40):pos + len(n_exc) + 40]
+            line_start = text.rfind("\n", 0, pos) + 1
+            line_end = text.find("\n", pos)
+            line = text[line_start:line_end if line_end >= 0 else len(text)]
             report(True, i, claim, src, exc,
-                   f"context={esc('...' + ctx + '...')}", final_url)
+                   f"hits={text.count(n_exc)} line={esc(line[:300])}", final_url)
     print(f"结果: {len(claims) - failed}/{len(claims)} 通过")
     return 1 if failed else 0
 
