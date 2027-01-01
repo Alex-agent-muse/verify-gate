@@ -165,6 +165,19 @@ def test_overall_review_regressions(tmp_path):
     r = run([{"claim": "x", "source": "claims.json", "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
     assert r.returncode == 1, r.stdout
 
+
+def test_superscript_not_glued(tmp_path):
+    src = tmp_path / "s.html"
+    src.write_text("<html><body>限额5000<sup>1</sup>元人民币整</body></html>", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src), "excerpt": "限额50001元人民币整"}], tmp_path)
+    assert r.returncode == 1, r.stdout
+    src2 = tmp_path / "u.txt"; src2.write_text("年度累计限额5000¹元人民币整", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src2), "excerpt": "年度累计限额50001元人民币整"}], tmp_path)
+    assert r.returncode == 1, r.stdout
+    src3 = tmp_path / "t.txt"; src3.write_text("若 a<b>c 则费用为100元，否则为200元人民币整", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src3), "excerpt": "若 ac 则费用为100元，否则为200元人民币整"}], tmp_path)
+    assert r.returncode == 1, r.stdout
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]

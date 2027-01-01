@@ -45,8 +45,15 @@ class SourceError(Exception):
     """Source unreadable / no usable text -> FAIL for that claim."""
 
 
+SUPER = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾", "0123456789+-=()")
+SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎", "0123456789+-=()")
+
 def norm(s):
-    s = unicodedata.normalize("NFKC", s or "")
+    s = s or ""
+    s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾]+", lambda m: "^(" + m.group().translate(SUPER) + ")", s)
+    s = re.sub(r"[₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎]+", lambda m: "_(" + m.group().translate(SUB) + ")", s)
+    s = re.sub(r"[①-⓿㊀-㊉㉑-㉟㊱-㊿]", lambda m: "^(" + m.group() + ")", s)
+    s = unicodedata.normalize("NFKC", s)
     s = s.replace("\r\n", "\n")
     s = re.sub(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", s)
     s = re.sub(r"[^\S\n]+", " ", s)      # spaces/tabs -> one space
@@ -64,18 +71,24 @@ class _TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.parts, self._skip = [], 0
 
-    INLINE = {"span", "a", "b", "i", "em", "strong", "sub", "sup", "small",
+    INLINE = {"span", "a", "b", "i", "em", "strong", "small",
               "mark", "u", "code", "font", "ins", "wbr", "kbd", "var", "bdi", "ruby", "rt", "rp", "big", "tt", "samp", "dfn", "bdo", "nobr", "data", "abbr", "cite", "q", "time", "label"}
 
     def handle_starttag(self, tag, attrs):
         if tag in ("script", "style", "s", "del", "strike", "template", "noscript"):
             self._skip += 1
+        elif tag == "sup":
+            self.parts.append("^(")
+        elif tag == "sub":
+            self.parts.append("_(")
         elif tag not in self.INLINE:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
         if tag in ("script", "style", "s", "del", "strike", "template", "noscript") and self._skip:
             self._skip -= 1
+        elif tag in ("sup", "sub"):
+            self.parts.append(")")
         elif tag not in self.INLINE:
             self.parts.append("\n")
 
@@ -133,7 +146,7 @@ def bytes_to_text(data, label, content_type="", declared_charset=None):
     head = text.lower()
     if "html" in content_type or label.lower().endswith(
             (".html", ".htm", ".xhtml", ".shtml", ".php", ".asp", ".aspx", ".jsp")) \
-            or re.search(r"</[a-z][a-z0-9:-]*\s*>|<!--|<(script|style)[\s>/]", head):
+            or re.search(r"</[a-z][a-z0-9:-]*\s*>|<!--|<(script|style)[\s>/]|<[a-z][a-z0-9:-]*\s+[a-z_:][-a-z0-9_:.]*\s*=|<[a-z][a-z0-9:-]*\s*/>|<(br|hr|img|input|meta|link|div|span|table|tr|td|th|ul|ol|li|h[1-6]|section|article|main|form|pre|blockquote|textarea|template|noscript|details|html|head|body)[\s>/]", head):
         text = html_to_text(text)
     if not norm(text):
         raise SourceError("来源无可用文本: 抽取结果为空")
@@ -250,7 +263,7 @@ def _main(argv):
             line_end = text.find("\n", pos)
             line = text[line_start:line_end if line_end >= 0 else len(text)]
             report(True, i, claim, src, exc,
-                   f"hits={text.count(n_exc)} line={esc(line[:300])}", final_url)
+                   f"hits={text.count(n_exc)} line={esc(line[max(0,pos-line_start-150):pos-line_start+len(n_exc)+150])}", final_url)
     print(f"结果: {len(claims) - failed}/{len(claims)} 通过")
     return 1 if failed else 0
 

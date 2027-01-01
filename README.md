@@ -4,7 +4,7 @@
 脚本去源文件里搜摘录，搜不到即 FAIL、不许汇报该条。
 
 ```bash
-verify-gate check claims.json
+python3 verify_gate.py check claims.json
 # claims.json: [{"claim":"...","source":"https://.../terms.pdf","excerpt":"原文"}]
 ```
 
