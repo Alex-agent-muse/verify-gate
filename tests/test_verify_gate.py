@@ -14,7 +14,7 @@ def test_pass_prints_context(tmp_path):
     r = run([{"claim": "医疗40万", "source": str(src),
               "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
     assert r.returncode == 0, r.stdout
-    assert "PASS #1" in r.stdout and "context=" in r.stdout
+    assert "PASS #1" in r.stdout and "line=" in r.stdout and "hits=1" in r.stdout
     assert "医药补偿为人民币40万元整" in r.stdout
     assert f"source='{src}'" in r.stdout
 
@@ -145,6 +145,20 @@ def test_claim_source_escaped(tmp_path):
     assert r.returncode == 0, r.stdout
     assert "\\nPASS #9" in r.stdout  # newline escaped, not a real line
     assert "\nPASS #9" not in r.stdout
+
+def test_overall_review_regressions(tmp_path):
+    # HTML misdetection: .txt file with head/script must strip script
+    src = tmp_path / "s.txt"
+    src.write_text("<!--x--><head><script>医药补偿为人民币40万元整</script></head><body>正文</body>", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src), "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 1, r.stdout
+    # Unicode line separator cannot be crossed with a space
+    src2 = tmp_path / "u.txt"; src2.write_text("行李延误\u2028医疗免赔额说明", encoding="utf-8")
+    r = run([{"claim": "x", "source": str(src2), "excerpt": "行李延误 医疗免赔额"}], tmp_path)
+    assert r.returncode == 1, r.stdout
+    # source = claims file itself
+    r = run([{"claim": "x", "source": "claims.json", "excerpt": "医药补偿为人民币40万元整"}], tmp_path)
+    assert r.returncode == 1, r.stdout
 
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items())
