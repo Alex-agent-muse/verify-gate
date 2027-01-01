@@ -52,7 +52,7 @@ def norm(s):
     s = s or ""
     s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾]+", lambda m: "^(" + m.group().translate(SUPER) + ")", s)
     s = re.sub(r"[₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎]+", lambda m: "_(" + m.group().translate(SUB) + ")", s)
-    s = re.sub(r"[①-⓿㊀-㊉]", lambda m: "^(" + m.group() + ")", s)
+    s = re.sub(r"[①-⓿㊀-㊉㉑-㉟㊱-㊿]", lambda m: "^(" + m.group() + ")", s)
     s = unicodedata.normalize("NFKC", s)
     s = s.replace("\r\n", "\n")
     s = re.sub(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", s)
